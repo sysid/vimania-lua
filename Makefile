@@ -182,6 +182,11 @@ test-integration: ## test plugin integration with real Neovim setup
 	@echo "Make sure vimania-lua is loaded in your Neovim config"
 	nvim -c "lua print(require('vimania'))" -c "qa"
 
+.PHONY: update-nvim
+update-nvim: ## update vimania-lua plugin in Neovim using Lazy
+	@echo "Updating vimania-lua plugin in Neovim..."
+	nvim --headless "+Lazy! update vimania-lua" +qa
+
 ################################################################################
 # Cleanup \
 CLEANUP: ## ##################################################################

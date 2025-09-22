@@ -100,14 +100,26 @@ function M.parse_file_path(uri)
     path = path:gsub(':(%d+)$', '')
   end
   
-  -- Expand variables and user home
-  path = vim.fn.expand(path)
-  
+  -- Expand variables and user home (but only if needed)
+  local original_path = path
+
+  -- Only use expandcmd() if the path contains special characters that need expansion
+  -- expandcmd() expands environment variables and ~ without glob pattern matching
+  if path:match('[~$]') then
+    path = vim.fn.expandcmd(path)
+    print(string.format("[DEBUG] parse_file_path: expanded '%s' to '%s'", original_path, path))
+  else
+    print(string.format("[DEBUG] parse_file_path: skipping expand for simple path '%s'", path))
+  end
+
+  local fullpath = vim.fn.fnamemodify(path, ':p')
+  print(string.format("[DEBUG] parse_file_path: fullpath='%s'", fullpath))
+
   return {
     path = path,
     line = line,
     anchor = anchor,
-    fullpath = vim.fn.fnamemodify(path, ':p')
+    fullpath = fullpath
   }
 end
 

@@ -57,6 +57,7 @@ function M.parse_line_at_cursor()
   
   -- 1. Check for markdown link first (highest priority)
   local md_link = M.parse_markdown_link_at_cursor(line, column, lines)
+  utils.log('DEBUG', 'parse_markdown_link_at_cursor returned: ' .. tostring(md_link))
   if md_link then
     utils.log('DEBUG', 'Found markdown link: ' .. md_link)
     return md_link
@@ -78,12 +79,13 @@ function M.parse_line_at_cursor()
   
   -- 4. Check for file path
   local file_path = M.check_file_path_at_cursor(line, column)
+  utils.log('DEBUG', 'check_file_path_at_cursor returned: ' .. tostring(file_path))
   if file_path then
     utils.log('DEBUG', 'Found file path: ' .. file_path)
     return file_path
   end
-  
-  utils.log('INFO', 'No link found at cursor position')
+
+  utils.log('DEBUG', 'No link found at cursor position - all parsing methods failed')
   return nil
 end
 
@@ -179,16 +181,22 @@ end
 -- Parse markdown link at cursor position
 function M.parse_markdown_link_at_cursor(line, column, all_lines)
   local link_text, rel_column = M.select_from_start_of_link(line, column)
-  
+
+  utils.log('DEBUG', 'select_from_start_of_link returned link_text: ' .. tostring(link_text))
+
   if not link_text then
+    utils.log('DEBUG', 'No link_text found, returning nil')
     return nil
   end
   
   -- Try to match different link patterns
   
   -- Direct link [text](url)
+  utils.log('DEBUG', 'Attempting to match pattern on link_text: "' .. link_text .. '"')
   local text, direct_link = link_text:match('^%[([^%]]*)%]%(([^%)]+)%)')
+  utils.log('DEBUG', 'Pattern match result - text: ' .. tostring(text) .. ', direct_link: ' .. tostring(direct_link))
   if direct_link then
+    utils.log('DEBUG', 'Returning direct_link: ' .. direct_link)
     return vim.trim(direct_link)
   end
   
@@ -238,6 +246,8 @@ function M.select_from_start_of_link(line, cursor_pos)
         if bracket_start <= cursor_1_indexed and cursor_1_indexed <= paren_end then
           local link_text = line:sub(bracket_start)
           local rel_column = cursor_1_indexed - bracket_start + 1
+          utils.log('DEBUG', string.format('Found markdown link at cursor - bracket_start: %d, cursor: %d, paren_end: %d', bracket_start, cursor_1_indexed, paren_end))
+          utils.log('DEBUG', 'Extracted link_text: "' .. link_text .. '"')
           return link_text, rel_column
         end
       end
