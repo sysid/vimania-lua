@@ -130,6 +130,24 @@ function M.check_reference_definition(line)
   return nil
 end
 
+-- Does this whitespace-delimited word plausibly name a file?
+-- Without this the fallback claimed every bare word ('plain', 'for'), which both
+-- masked real misses and hijacked cursor positions that belong to other parsers.
+local function looks_like_path(word)
+  -- ignore wrapping delimiters and a :line[:col] suffix while judging the shape
+  local s = word:gsub('^[`"\'<%(%[]+', ''):gsub('[`"\'>%)%],;.]+$', '')
+  s = s:gsub(':%d+:%d+$', ''):gsub(':%d+$', '')
+
+  if s == '' then
+    return false
+  end
+
+  return s:find('/', 1, true) ~= nil -- a path separator
+    or s:match('^~') ~= nil -- home-relative
+    or s:match('^%$') ~= nil -- variable-expanded
+    or s:match('%.[%w_]+$') ~= nil -- a file extension
+end
+
 -- Check for file path under cursor
 function M.check_file_path_at_cursor(line, column)
   if column >= #line then
@@ -165,135 +183,153 @@ function M.check_file_path_at_cursor(line, column)
   end
   
   local potential_path = line:sub(start_pos, end_pos - 1)
-  
+
   -- Validate it looks like a path (basic validation)
   if potential_path and #potential_path > 0 then
     -- Skip if it contains characters that suggest it's not a file path
-    local invalid_chars = '[*?|"\'<>!]'
-    if not potential_path:match(invalid_chars) then
+    local invalid_chars = '[*?|!]'
+    if not potential_path:match(invalid_chars) and looks_like_path(potential_path) then
       return potential_path
     end
   end
-  
+
+  return nil
+end
+
+-- Index of the delimiter that closes the one at `open_pos`, honouring nesting.
+-- Lua patterns cannot express balanced pairs, so this is done by depth counting -
+-- without it, '[Text with [nested] brackets](url)' terminates at the inner ']'.
+local function find_matching(line, open_pos, open_ch, close_ch)
+  local depth = 0
+
+  for i = open_pos, #line do
+    local ch = line:sub(i, i)
+    if ch == open_ch then
+      depth = depth + 1
+    elseif ch == close_ch then
+      depth = depth - 1
+      if depth == 0 then
+        return i
+      end
+    end
+  end
+
+  return nil
+end
+
+-- All markdown links on a line, as { start, finish, kind, text, target|ref }.
+-- `finish` is the link's own last character, never the end of the line.
+local function scan_links(line)
+  local links = {}
+  local pos = 1
+
+  while true do
+    local bracket_start = line:find('%[', pos)
+    if not bracket_start then
+      break
+    end
+
+    local bracket_end = find_matching(line, bracket_start, '[', ']')
+    if not bracket_end then
+      break
+    end
+
+    local following = line:sub(bracket_end + 1, bracket_end + 1)
+    local text = line:sub(bracket_start + 1, bracket_end - 1)
+
+    if following == '(' then
+      local paren_end = find_matching(line, bracket_end + 1, '(', ')')
+      if paren_end then
+        links[#links + 1] = {
+          start = bracket_start,
+          finish = paren_end,
+          kind = 'inline',
+          text = text,
+          target = line:sub(bracket_end + 2, paren_end - 1),
+        }
+        pos = paren_end + 1
+      else
+        pos = bracket_start + 1
+      end
+    elseif following == '[' then
+      local ref_end = find_matching(line, bracket_end + 1, '[', ']')
+      if ref_end then
+        links[#links + 1] = {
+          start = bracket_start,
+          finish = ref_end,
+          kind = 'ref',
+          text = text,
+          ref = line:sub(bracket_end + 2, ref_end - 1),
+        }
+        pos = ref_end + 1
+      else
+        pos = bracket_start + 1
+      end
+    else
+      pos = bracket_start + 1
+    end
+  end
+
+  return links
+end
+
+-- The link containing the cursor, or nil when the cursor sits between links.
+function M.find_link_at_cursor(line, column)
+  local cursor_1_indexed = column + 1
+
+  for _, link in ipairs(scan_links(line)) do
+    if link.start <= cursor_1_indexed and cursor_1_indexed <= link.finish then
+      return link
+    end
+  end
+
   return nil
 end
 
 -- Parse markdown link at cursor position
 function M.parse_markdown_link_at_cursor(line, column, all_lines)
-  local link_text, rel_column = M.select_from_start_of_link(line, column)
+  local link = M.find_link_at_cursor(line, column)
 
-  utils.log('DEBUG', 'select_from_start_of_link returned link_text: ' .. tostring(link_text))
-
-  if not link_text then
-    utils.log('DEBUG', 'No link_text found, returning nil')
+  if not link then
+    utils.log('DEBUG', 'No link found at cursor, returning nil')
     return nil
   end
-  
-  -- Try to match different link patterns
-  
+
   -- Direct link [text](url)
-  utils.log('DEBUG', 'Attempting to match pattern on link_text: "' .. link_text .. '"')
-  local text, direct_link = link_text:match('^%[([^%]]*)%]%(([^%)]+)%)')
-  utils.log('DEBUG', 'Pattern match result - text: ' .. tostring(text) .. ', direct_link: ' .. tostring(direct_link))
-  if direct_link then
-    utils.log('DEBUG', 'Returning direct_link: ' .. direct_link)
-    return vim.trim(direct_link)
+  if link.kind == 'inline' then
+    utils.log('DEBUG', 'Returning direct_link: ' .. link.target)
+    return vim.trim(link.target)
   end
-  
-  -- Reference link [text][ref] or [text][]
-  local ref_text, ref_name = link_text:match('^%[([^%]]*)%]%[([^%]]*)%]')
-  if ref_text then
-    -- Use link text as reference if ref_name is empty
-    if ref_name == '' then
-      ref_name = ref_text
-    end
-    
-    -- Look for reference definition in all lines
-    return M.find_reference_definition(ref_name, all_lines)
+
+  -- Reference link [text][ref] or [text][], the latter using the text as label
+  local ref_name = link.ref
+  if ref_name == '' then
+    ref_name = link.text
   end
-  
-  return nil
+
+  return M.find_reference_definition(ref_name, all_lines)
 end
 
--- Find the start of a link from cursor position
+-- Text of the link under the cursor, plus the cursor's 1-based offset within it.
+-- Returns nil when the cursor is outside every link on the line: the previous
+-- implementation walked back to the nearest '[' and returned the rest of the
+-- line, which silently attributed text between two links to the first one.
 function M.select_from_start_of_link(line, cursor_pos)
-  -- Convert to 1-indexed position
+  local link = M.find_link_at_cursor(line, cursor_pos)
+
+  if not link then
+    return nil, cursor_pos
+  end
+
   local cursor_1_indexed = cursor_pos + 1
-  
-  -- First, try to find if we're anywhere within a markdown link pattern [text](url)
-  -- Search for all markdown links in the line and see if cursor falls within any of them
-  local start_search = 1
-  while true do
-    local bracket_start = line:find('%[', start_search)
-    if not bracket_start then
-      break
-    end
-    
-    -- Find the matching closing bracket
-    local bracket_end = line:find('%]', bracket_start + 1)
-    if not bracket_end then
-      start_search = bracket_start + 1
-      goto continue
-    end
-    
-    -- Check if there's a parenthetical part after the bracket
-    local paren_start = line:find('%(', bracket_end + 1)
-    if paren_start and paren_start == bracket_end + 1 then
-      -- Find the matching closing parenthesis
-      local paren_end = line:find('%)', paren_start + 1)
-      if paren_end then
-        -- Check if cursor is anywhere within this markdown link
-        if bracket_start <= cursor_1_indexed and cursor_1_indexed <= paren_end then
-          local link_text = line:sub(bracket_start)
-          local rel_column = cursor_1_indexed - bracket_start + 1
-          utils.log('DEBUG', string.format('Found markdown link at cursor - bracket_start: %d, cursor: %d, paren_end: %d', bracket_start, cursor_1_indexed, paren_end))
-          utils.log('DEBUG', 'Extracted link_text: "' .. link_text .. '"')
-          return link_text, rel_column
-        end
-      end
-    end
-    
-    start_search = bracket_start + 1
-    ::continue::
-  end
-  
-  -- If no markdown link found, try the original approach for reference links
-  local start_pos = cursor_1_indexed
-  
-  if start_pos <= #line and line:sub(start_pos, start_pos) == '[' then
-    -- cursor is on '['
-  else
-    -- Find the last '[' before cursor
-    local search_pos = start_pos - 1
-    while search_pos > 0 do
-      if line:sub(search_pos, search_pos) == '[' then
-        start_pos = search_pos
-        break
-      end
-      search_pos = search_pos - 1
-    end
-    
-    if search_pos == 0 then
-      return nil, cursor_pos
-    end
-  end
-  
-  -- Check for reference links (][)
-  if start_pos > 1 and line:sub(start_pos - 1, start_pos - 1) == ']' then
-    -- Look for an earlier '['
-    local alt_start = start_pos - 2
-    while alt_start > 0 do
-      if line:sub(alt_start, alt_start) == '[' then
-        start_pos = alt_start
-        break
-      end
-      alt_start = alt_start - 1
-    end
-  end
-  
-  local link_text = line:sub(start_pos)
-  local rel_column = cursor_pos - start_pos + 1
-  
+  local link_text = line:sub(link.start, link.finish)
+  local rel_column = cursor_1_indexed - link.start + 1
+
+  utils.log('DEBUG', string.format(
+    'Found markdown link at cursor - start: %d, cursor: %d, finish: %d',
+    link.start, cursor_1_indexed, link.finish
+  ))
+
   return link_text, rel_column
 end
 

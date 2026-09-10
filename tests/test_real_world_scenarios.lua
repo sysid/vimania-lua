@@ -177,7 +177,7 @@ describe('real-world scenarios', function()
       local result2 = parser.parse_line_at_cursor() 
       assert.are.equal('https://docs.example-tool.com/guide', result2)
       
-      mock_vim_api({ row = 6, col = 25 }, lines) -- cursor on "section 3" internal link
+      mock_vim_api({ row = 6, col = 32 }, lines) -- cursor on "section 3" internal link (col 25 is the 'o' of "out")
       local result3 = parser.parse_line_at_cursor()
       assert.are.equal('#quick-start', result3)
       
@@ -238,7 +238,8 @@ describe('real-world scenarios', function()
       assert.are.equal('url1.com', result2)
       
       -- Second of multiple links
-      mock_vim_api({ row = 1, col = 30 }, lines)
+      -- col 30 is the space before '[second]'; 33 is inside it
+      mock_vim_api({ row = 1, col = 33 }, lines)
       local result3 = parser.parse_line_at_cursor()
       assert.are.equal('url2.com', result3)
       

@@ -47,7 +47,7 @@ describe('parser comprehensive', function()
         {pos = 15, desc = 'cursor on / in https://'},
         {pos = 20, desc = 'cursor on t in github'},
         {pos = 25, desc = 'cursor on o in .com'},
-        {pos = 28, desc = 'cursor on closing paren )'},
+        {pos = 27, desc = 'cursor on closing paren )'}, -- line is 28 chars, so ')' is index 27
       }
       
       for _, test_case in ipairs(test_cases) do
@@ -103,7 +103,7 @@ describe('parser comprehensive', function()
       end)
       
       it('should return nil when cursor between links', function()
-        mock_vim_api({ row = 0, col = 30 }, { test_line }) -- cursor on " and "
+        mock_vim_api({ row = 0, col = 34 }, { test_line }) -- cursor on " and " (col 30 is the 'm' of github.com)
         local result = parser.parse_line_at_cursor()
         assert.is_nil(result)
       end)
@@ -180,7 +180,7 @@ describe('parser comprehensive', function()
         {pos = 8, desc = 'cursor on h in https'},
         {pos = 15, desc = 'cursor on / in https://'},
         {pos = 20, desc = 'cursor on x in example'},
-        {pos = 26, desc = 'cursor on o in .com'},
+        {pos = 23, desc = 'cursor on o in .com'}, -- 'Visit ' is 6 chars, URL spans 6..24, so 'o' is 23
       }
       
       for _, test_case in ipairs(test_cases) do

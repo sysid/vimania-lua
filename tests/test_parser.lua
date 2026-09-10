@@ -116,7 +116,9 @@ describe('parser', function()
       local line = 'Some [link text](url) here'
       local link_text, rel_col = parser.select_from_start_of_link(line, 10)
       assert.are.equal('[link text](url)', link_text)
-      assert.are.equal(5, rel_col) -- relative position within link
+      -- 1-based offset within the link: cursor 10 -> 11, link starts at 6, so 6.
+      -- test_link_selection.lua requires rel_col > 0 at cursor 0, which pins this basis.
+      assert.are.equal(6, rel_col)
     end)
     
     it('should handle cursor at start of link', function()

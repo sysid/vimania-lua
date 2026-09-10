@@ -35,7 +35,15 @@ TESTING: ## ##################################################################
 .PHONY: test
 test: ## run all tests using plenary.nvim
 	@echo "Running vimania-lua test suite..."
-	nvim --headless -c "lua require('tests.run_tests')" -c "qa"
+	@# NOTE: PlenaryBustedDirectory only discovers *_spec.lua, while this suite uses
+	@# test_*.lua - it silently matched nothing and always exited 0. Drive the files.
+	@fail=0; \
+	for f in $(tests_src)/test_*.lua; do \
+		echo "--- $$f"; \
+		nvim --headless -u $(tests_src)/minimal_init.lua -c "PlenaryBustedFile $$f" -c "qa" || fail=1; \
+	done; \
+	if [ $$fail -ne 0 ]; then echo "TESTS FAILED"; exit 1; fi; \
+	echo "ALL TESTS PASSED"
 
 .PHONY: test-interactive
 test-interactive: ## run tests in interactive mode
