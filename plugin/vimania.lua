@@ -19,6 +19,18 @@ end, {
   desc = 'Handle URI at cursor position'
 })
 
+vim.api.nvim_create_user_command('VimaniaOpenInIdea', function()
+  require('vimania').handle_uri({ opener = 'idea' })
+end, {
+  desc = 'Open the reference at cursor in IntelliJ IDEA'
+})
+
+vim.api.nvim_create_user_command('VimaniaOpenInPyCharm', function()
+  require('vimania').handle_uri({ opener = 'pycharm' })
+end, {
+  desc = 'Open the reference at cursor in PyCharm'
+})
+
 vim.api.nvim_create_user_command('VimaniaGetUrlTitle', function(opts)
   local url = opts.args
   if not url or url == '' then

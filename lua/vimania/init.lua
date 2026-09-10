@@ -65,15 +65,17 @@ function M.setup(opts)
   end
 end
 
--- Main URI handling function - equivalent to HandleMd in original
-function M.handle_uri()
+-- Main URI handling function - equivalent to HandleMd in original.
+-- `opts.opener` forces a named opener ('nvim', 'os', 'idea', 'pycharm')
+-- instead of routing by file extension.
+function M.handle_uri(opts)
   if not state.initialized then
     vim.notify('[vimania] Plugin not initialized. Call require("vimania").setup() first.', vim.log.levels.ERROR)
     return
   end
-  
+
   local ok, result = pcall(function()
-    return require('vimania.navigator').handle_uri_at_cursor()
+    return require('vimania.navigator').handle_uri_at_cursor(opts)
   end)
   
   if not ok then

@@ -67,60 +67,151 @@ function M.is_local_network(host)
   return false
 end
 
+-- Delimiters that wrap a path when it is quoted inside prose, e.g. a markdown
+-- code span: - **Where**: `migration/scripts/schema.sql:777`
+local PATH_DELIMITERS = {
+  ['`'] = '`',
+  ['"'] = '"',
+  ["'"] = "'",
+  ['<'] = '>',
+  ['('] = ')',
+  ['['] = ']',
+}
+
+-- Peel wrapping delimiters and trailing sentence punctuation off a captured path.
+-- Applied repeatedly because both can nest, e.g. (`a/b.md`).
+local function strip_delimiters(str)
+  local s = vim.trim(str)
+
+  local changed = true
+  while changed and #s >= 2 do
+    changed = false
+
+    local closing = PATH_DELIMITERS[s:sub(1, 1)]
+    if closing and s:sub(-1) == closing then
+      s = s:sub(2, -2)
+      changed = true
+    end
+
+    -- prose punctuation clinging to the end of the path; ':' is excluded because
+    -- it carries the line number
+    local trimmed = s:gsub('[,;.]+$', '')
+    if trimmed ~= s then
+      s = trimmed
+      changed = true
+    end
+  end
+
+  return s
+end
+
+-- Locate the git worktree root that contains `path`.
+function M.git_root(path)
+  if not path or path == '' then
+    return nil
+  end
+  local ok, root = pcall(vim.fs.root, path, '.git')
+  if ok then
+    return root
+  end
+  return nil
+end
+
+-- Candidate base directories for a relative reference, most specific first.
+-- Buffer directory wins so ordinary relative markdown links keep working;
+-- the git root is the fallback that makes review documents resolve, since they
+-- live in <root>/thoughts/reviews/ but cite paths relative to <root>.
+function M.base_dirs_for(bufpath, git_root)
+  local dirs = {}
+
+  if bufpath and bufpath ~= '' then
+    dirs[#dirs + 1] = vim.fn.fnamemodify(bufpath, ':p:h')
+  end
+  if git_root and git_root ~= '' then
+    dirs[#dirs + 1] = git_root
+  end
+  dirs[#dirs + 1] = vim.fn.getcwd()
+
+  return dirs
+end
+
+-- Turn raw text captured at the cursor into a concrete jump target.
+-- Returns { path, line, col, anchor, fullpath, is_url } or nil.
+function M.resolve_target(raw, opts)
+  if not raw or raw == '' then
+    return nil
+  end
+  opts = opts or {}
+
+  local path = strip_delimiters(raw)
+  if path == '' then
+    return nil
+  end
+
+  if M.is_url(path) then
+    return { path = path, fullpath = path, is_url = true, scheme = path:match('^([^:]+):') }
+  end
+
+  local anchor
+  local hash_pos = path:find('#')
+  if hash_pos then
+    anchor = path:sub(hash_pos + 1)
+    path = path:sub(1, hash_pos - 1)
+  end
+
+  -- ':line' and ':line:col' suffixes (the latter as emitted by ripgrep/grep -n).
+  -- Anchored at the end, so a Windows drive letter or a URL-ish colon is safe.
+  local line, col
+  local stem, l, c = path:match('^(.-):(%d+):(%d+)$')
+  if stem then
+    path, line, col = stem, tonumber(l), tonumber(c)
+  else
+    local stem2, l2 = path:match('^(.-):(%d+)$')
+    if stem2 then
+      path, line = stem2, tonumber(l2)
+    end
+  end
+
+  -- expandcmd() expands environment variables and ~ without glob matching
+  if path:match('^[~$]') then
+    path = vim.fn.expandcmd(path)
+  end
+
+  local fullpath
+  if path:sub(1, 1) == '/' then
+    fullpath = path
+  else
+    local bases = opts.base_dirs
+      or M.base_dirs_for(vim.api.nvim_buf_get_name(0), M.git_root(vim.api.nvim_buf_get_name(0)))
+    for _, base in ipairs(bases) do
+      local candidate = base .. '/' .. path
+      if vim.fn.filereadable(candidate) == 1 or vim.fn.isdirectory(candidate) == 1 then
+        fullpath = candidate
+        break
+      end
+    end
+    -- nothing exists yet: fall back to the most specific base so new files land
+    -- next to the document that references them
+    fullpath = fullpath or ((bases[1] or vim.fn.getcwd()) .. '/' .. path)
+  end
+
+  return {
+    path = path,
+    line = line,
+    col = col,
+    anchor = anchor,
+    fullpath = vim.fn.simplify(fullpath),
+  }
+end
+
 -- Parse file path with optional line number and anchor
 -- Equivalent to parse_uri from mdnav.py
 function M.parse_file_path(uri)
   if not uri or uri == '' then
     return { path = '' }
   end
-  
-  -- Check if it's a URL scheme
-  if M.is_url(uri) then
-    return { 
-      path = uri,
-      scheme = uri:match('^([^:]+):')
-    }
-  end
-  
-  local path = uri
-  local line = nil
-  local anchor = nil
-  
-  -- Check for anchor (#heading)
-  local anchor_pos = path:find('#')
-  if anchor_pos then
-    anchor = path:sub(anchor_pos + 1)
-    path = path:sub(1, anchor_pos - 1)
-  end
-  
-  -- Check for line number (:30)
-  local colon_pos = path:find(':(%d+)$')
-  if colon_pos then
-    line = tonumber(path:match(':(%d+)$'))
-    path = path:gsub(':(%d+)$', '')
-  end
-  
-  -- Expand variables and user home (but only if needed)
-  local original_path = path
 
-  -- Only use expandcmd() if the path contains special characters that need expansion
-  -- expandcmd() expands environment variables and ~ without glob pattern matching
-  if path:match('[~$]') then
-    path = vim.fn.expandcmd(path)
-    print(string.format("[DEBUG] parse_file_path: expanded '%s' to '%s'", original_path, path))
-  else
-    print(string.format("[DEBUG] parse_file_path: skipping expand for simple path '%s'", path))
-  end
-
-  local fullpath = vim.fn.fnamemodify(path, ':p')
-  print(string.format("[DEBUG] parse_file_path: fullpath='%s'", fullpath))
-
-  return {
-    path = path,
-    line = line,
-    anchor = anchor,
-    fullpath = fullpath
-  }
+  return M.resolve_target(uri) or { path = '' }
 end
 
 -- Check if file has a supported extension

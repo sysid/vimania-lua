@@ -114,6 +114,61 @@ This way fixed name references can be defined to prevent links from going stale 
 ### Pelican Link Format
 Vimania handles `|filename|` and `{filename}` links as expected, for example `[link](|filename|./second.md)` and `[link]({filename}../posts/second.md)`.
 
+### Bare File References in Prose
+A path does not have to be a markdown link. A bare reference under the cursor is resolved too, with
+wrapping delimiters (`` ` ``, `"`, `'`, `<>`, `()`, `[]`) and trailing sentence punctuation stripped:
+
+```markdown
+- **Where**: `migration/scripts/schema.sql:777`
+```
+
+Both `:line` and `:line:col` suffixes are understood, the latter as emitted by `grep -n` and `ripgrep`.
+
+Relative references are resolved against the buffer's directory first and the **git worktree root**
+second. The git-root fallback is what makes generated documents work: a review under
+`<root>/thoughts/reviews/` cites paths relative to `<root>`, not to itself.
+
+### Opening in an External IDE
+The reference under the cursor can be sent to a running JetBrains IDE instead of Neovim:
+
+```lua
+require('vimania').handle_uri({ opener = 'idea' })     -- IntelliJ IDEA
+require('vimania').handle_uri({ opener = 'pycharm' })  -- PyCharm
+```
+
+Openers: `nvim` (new tab), `os` (OS default application), `idea`, `pycharm`. Without `opener`, the
+choice between `nvim` and `os` is made from the `extensions` list as before.
+
+The IDE is driven through its CLI launcher, which reuses the running instance:
+
+```
+<App>.app/Contents/MacOS/<exe> --line <n> [--column <n>] <absolute path>
+```
+
+Cold starts are deliberately **not** handled, because a jump fired into a project that is still
+opening lands in LightEdit or makes the IDE adopt the *file's* directory as a project root:
+
+| State | Behaviour |
+|-------|-----------|
+| IDE not running | Message asking you to start it. Nothing is launched. |
+| IDE running, project closed | The git root is opened as a project; retry once it has loaded. |
+| IDE running, project open | Jumps straight to file and line. |
+
+Whether a project is open is read from the IDE's own `recentProjects.xml` (`opened="true"`), picking
+the newest one across installed versions. The launcher is found under `~/Applications` or
+`/Applications`, or can be set explicitly:
+
+```lua
+require('vimania').setup({
+  openers = {
+    idea    = { bin = '/Applications/IntelliJ IDEA.app/Contents/MacOS/idea' },
+    pycharm = { bin = '/Applications/PyCharm.app/Contents/MacOS/pycharm' },
+  },
+})
+```
+
+macOS only.
+
 ## ⚙️ Configuration
 
 ### Default Configuration
@@ -167,6 +222,8 @@ vim.keymap.set('n', '<leader>vl', function() require('vimania').paste_md_link() 
 ## Commands
 
 - `:VimaniaHandleUri` - Handle URI at cursor position
+- `:VimaniaOpenInIdea` - Open the reference at cursor in a running IntelliJ IDEA
+- `:VimaniaOpenInPyCharm` - Open the reference at cursor in a running PyCharm
 - `:VimaniaGetUrlTitle <url>` - Get title for URL and set vim variable
 - `:VimaniaPasteMdLink` - Paste markdown link from clipboard URL
 - `:VimaniaFindLinkNext` - Find next link in buffer
