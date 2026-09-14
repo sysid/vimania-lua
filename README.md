@@ -151,12 +151,16 @@ opening lands in LightEdit or makes the IDE adopt the *file's* directory as a pr
 | State | Behaviour |
 |-------|-----------|
 | IDE not running | Message asking you to start it. Nothing is launched. |
-| IDE running, project closed | The git root is opened as a project; retry once it has loaded. |
-| IDE running, project open | Jumps straight to file and line. |
+| IDE running | Jumps straight to file and line; the launcher routes the file to the owning project. |
 
-Whether a project is open is read from the IDE's own `recentProjects.xml` (`opened="true"`), picking
-the newest one across installed versions. The launcher is found under `~/Applications` or
-`/Applications`, or can be set explicitly:
+There is deliberately **no** "is this project open?" check. Earlier versions read the IDE's own
+`recentProjects.xml` (`opened="true"`), but the IDE flushes that file lazily — on exit or a settings
+save, not on project open — so a project open for hours can be missing from it entirely. The check
+then bounced every jump into an unresolvable *"opening the project, try again"* loop, because
+re-opening an already-open project does not rewrite the file either. No reliable substitute signal
+exists, so the launcher is trusted to route the file itself.
+
+The launcher is found under `~/Applications` or `/Applications`, or can be set explicitly:
 
 ```lua
 require('vimania').setup({

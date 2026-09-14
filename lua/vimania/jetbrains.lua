@@ -7,8 +7,16 @@
 -- Cold starts are deliberately not handled: the IDE needs tens of seconds to open
 -- and index a project, and a jump fired into a half-open frame lands in LightEdit
 -- or makes the IDE adopt the *file's* directory as a project root. If the IDE is
--- not running the user is told to start it; if it runs but the project is closed,
--- the git root is opened and the user retries.
+-- not running the user is told to start it.
+--
+-- There is deliberately no "is this project open?" gate. The only cheap signal for
+-- that is recentProjects.xml, and the IDE flushes it lazily (on exit / settings
+-- save) rather than on project open - observed two days stale, with a project that
+-- had been open for hours missing from it entirely. Gating on it turned every jump
+-- into an unresolvable "opening the project, try again" loop, since re-opening an
+-- already-open project does not rewrite the file either. The per-project cache
+-- directory proves a project was once opened, never that it is still open, so no
+-- reliable substitute exists. We now trust the launcher to route the file itself.
 
 local M = {}
 
@@ -17,38 +25,16 @@ local IDES = {
     label = 'IntelliJ IDEA',
     app = 'IntelliJ IDEA.app',
     exe = 'idea',
-    -- config-directory prefix under ~/Library/Application Support/JetBrains
-    selector = 'IntelliJIdea',
   },
   pycharm = {
     label = 'PyCharm',
     app = 'PyCharm.app',
     exe = 'pycharm',
-    selector = 'PyCharm',
   },
 }
 
 function M.ides()
   return IDES
-end
-
--- Extract the set of currently open projects from a recentProjects.xml payload.
--- The IDE rewrites that file on project open/close and stamps opened="true" on
--- the entries whose frames are live.
-function M.parse_open_projects(xml)
-  local open = {}
-  if type(xml) ~= 'string' or xml == '' then
-    return open
-  end
-
-  local home = vim.fn.expand('~')
-  for key, body in xml:gmatch('<entry key="([^"]*)">(.-)</entry>') do
-    if body:find('opened="true"', 1, true) then
-      open[(key:gsub('%$USER_HOME%$', home))] = true
-    end
-  end
-
-  return open
 end
 
 -- Decide what to do. Pure: every fact is injected, nothing is probed here.
@@ -68,19 +54,6 @@ function M.plan(facts)
       action = 'not_running',
       level = vim.log.levels.WARN,
       message = string.format('%s is not running. Start it, then try again.', label),
-    }
-  end
-
-  if not (facts.open_projects or {})[facts.root] then
-    return {
-      action = 'open_project',
-      level = vim.log.levels.INFO,
-      cmd = { facts.bin, facts.root },
-      message = string.format(
-        'Opening %s in %s - try again once the project has loaded.',
-        facts.root,
-        label
-      ),
     }
   end
 
@@ -132,43 +105,6 @@ function M.is_running(ide)
   return vim.v.shell_error == 0
 end
 
--- Newest recentProjects.xml across installed versions of this IDE.
-function M.recent_projects_file(ide)
-  local spec = IDES[ide]
-  if not spec then
-    return nil
-  end
-
-  local pattern = vim.fn.expand('~/Library/Application Support/JetBrains')
-    .. '/'
-    .. spec.selector
-    .. '*/options/recentProjects.xml'
-
-  local newest, newest_time = nil, -1
-  for _, file in ipairs(vim.fn.glob(pattern, false, true)) do
-    local mtime = vim.fn.getftime(file)
-    if mtime > newest_time then
-      newest, newest_time = file, mtime
-    end
-  end
-
-  return newest
-end
-
-function M.open_projects(ide)
-  local file = M.recent_projects_file(ide)
-  if not file then
-    return {}
-  end
-
-  local ok, lines = pcall(vim.fn.readfile, file)
-  if not ok then
-    return {}
-  end
-
-  return M.parse_open_projects(table.concat(lines, '\n'))
-end
-
 -- Send a resolved target to the IDE.
 function M.open(ide, target)
   local spec = IDES[ide]
@@ -187,7 +123,6 @@ function M.open(ide, target)
   end
 
   local utils = require('vimania.utils')
-  local running = M.is_running(ide)
 
   local plan = M.plan({
     ide = ide,
@@ -197,8 +132,7 @@ function M.open(ide, target)
     fullpath = target.fullpath,
     line = target.line,
     col = target.col,
-    running = running,
-    open_projects = running and M.open_projects(ide) or {},
+    running = M.is_running(ide),
   })
 
   if plan.message then
